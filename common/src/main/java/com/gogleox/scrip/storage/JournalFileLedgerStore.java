@@ -42,6 +42,8 @@ public final class JournalFileLedgerStore implements LedgerStore {
     private static final int MANIFEST_MAGIC = 0x53434D31; // SCM1
     private static final int FORMAT_VERSION = 1;
     private static final int MAX_RECORD_BYTES = 1_048_576;
+    /** Checkpoints are bounded separately from individual journal operations. */
+    private static final int MAX_SNAPSHOT_BYTES = 64 * 1_024 * 1_024;
     private static final String JOURNAL_NAME = "ledger.journal";
     private static final String MANIFEST_NAME = "checkpoint.manifest";
     private static final String BACKUP_MANIFEST_NAME = "backup.manifest";
@@ -592,7 +594,7 @@ public final class JournalFileLedgerStore implements LedgerStore {
                 throw new StorageException("Snapshot schema is newer than this server supports");
             }
             long sequence = in.readLong();
-            byte[] state = readSized(in, MAX_RECORD_BYTES);
+            byte[] state = readSized(in, MAX_SNAPSHOT_BYTES);
             int actual = in.readInt();
             if (in.available() != 0 || actual != checksum(Arrays.copyOf(bytes, bytes.length - Integer.BYTES))) {
                 throw new StorageException("Snapshot checksum failed");

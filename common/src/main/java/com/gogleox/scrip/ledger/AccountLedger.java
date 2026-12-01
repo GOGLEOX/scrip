@@ -14,6 +14,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 /** Server-owned account and organization state rebuilt solely from the durable journal. */
 public final class AccountLedger implements AutoCloseable {
@@ -318,13 +320,35 @@ public final class AccountLedger implements AutoCloseable {
     private static SettlementState readSettlementState(DataInputStream in)throws IOException{int ordinal=in.readInt();SettlementState[] states=SettlementState.values();if(ordinal<0||ordinal>=states.length)throw new StorageException("Invalid settlement state");return states[ordinal];}
     private static byte[] encode(Encoder encoder){try{ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(bytes)){encoder.write(out);}return bytes.toByteArray();}catch(IOException exception){throw new IllegalStateException(exception);}}
     /**
-     * Checkpoints deliberately contain the exact verified operation sequence rather than a second mutable
-     * account serialization. This keeps balances, organizations, permanent claims, idempotency records and
-     * pending settlements on one replay path until P10-M can prove segment retirement against a compact state
-     * snapshot. The enclosing storage format bounds this payload to one MiB and forces it before publication.
+     * Versioned compressed checkpoint codec. It records only durable operation data, never runtime objects,
+     * then reuses the strict journal replay path to rebuild every account, claim, organization and settlement.
      */
-    private static byte[] encodeCheckpoint(List<JournalEntry> entries){return encode(out->{out.writeInt(entries.size());for(JournalEntry entry:entries){out.writeLong(entry.sequence());writeUuid(out,entry.operation().operationId());out.writeUTF(entry.operation().type());byte[] payload=entry.operation().payload();out.writeInt(payload.length);out.write(payload);}});}
-    private static List<JournalEntry> decodeCheckpoint(VersionedSnapshot snapshot){try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(snapshot.state()))){int count=in.readInt();if(count<1||count>100_000)throw new StorageException("Invalid account checkpoint entry count");List<JournalEntry> entries=new ArrayList<>(count);long previous=0;Set<UUID> ids=new HashSet<>();for(int index=0;index<count;index++){long sequence=in.readLong();UUID id=readUuid(in);String type=in.readUTF();if(type.isBlank()||type.length()>128)throw new StorageException("Invalid account checkpoint operation type");int length=in.readInt();if(length<0||length>1_048_576)throw new StorageException("Invalid account checkpoint payload length");byte[] payload=in.readNBytes(length);if(payload.length!=length||sequence<=previous||!ids.add(id))throw new StorageException("Invalid account checkpoint ordering");entries.add(new JournalEntry(sequence,new JournalOperation(id,type,payload)));previous=sequence;}if(in.available()!=0||previous!=snapshot.sequence())throw new StorageException("Account checkpoint sequence does not match payload");return List.copyOf(entries);}catch(IOException|IllegalArgumentException exception){throw new StorageException("Cannot decode account checkpoint",exception);}}
+    private static final int CHECKPOINT_MAGIC=0x53434C32, CHECKPOINT_CODEC_VERSION=1;
+    private static byte[] encodeCheckpoint(List<JournalEntry> entries){try{ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(DataOutputStream header=new DataOutputStream(bytes)){header.writeInt(CHECKPOINT_MAGIC);header.writeInt(CHECKPOINT_CODEC_VERSION);try(GZIPOutputStream gzip=new GZIPOutputStream(bytes);DataOutputStream out=new DataOutputStream(gzip)){out.writeInt(entries.size());for(JournalEntry entry:entries){out.writeLong(entry.sequence());writeUuid(out,entry.operation().operationId());out.writeUTF(entry.operation().type());byte[] payload=entry.operation().payload();out.writeInt(payload.length);out.write(payload);}}}return bytes.toByteArray();}catch(IOException exception){throw new StorageException("Cannot encode account checkpoint",exception);}}
+    private static List<JournalEntry> decodeCheckpoint(VersionedSnapshot snapshot){
+        try{
+            ByteArrayInputStream bytes=new ByteArrayInputStream(snapshot.state());
+            try(DataInputStream header=new DataInputStream(bytes)){
+                if(header.readInt()!=CHECKPOINT_MAGIC||header.readInt()!=CHECKPOINT_CODEC_VERSION)throw new StorageException("Unsupported account checkpoint codec");
+                List<JournalEntry> entries;
+                try(GZIPInputStream gzip=new GZIPInputStream(bytes);DataInputStream in=new DataInputStream(gzip)){
+                    int count=in.readInt();if(count<1||count>100_000)throw new StorageException("Invalid account checkpoint entry count");
+                    entries=new ArrayList<>(count);long previous=0;Set<UUID> ids=new HashSet<>();
+                    for(int index=0;index<count;index++){
+                        long sequence=in.readLong();UUID id=readUuid(in);String type=in.readUTF();
+                        if(type.isBlank()||type.length()>128)throw new StorageException("Invalid account checkpoint operation type");
+                        int length=in.readInt();if(length<0||length>1_048_576)throw new StorageException("Invalid account checkpoint payload length");
+                        byte[] payload=in.readNBytes(length);
+                        if(payload.length!=length||sequence<=previous||!ids.add(id))throw new StorageException("Invalid account checkpoint ordering");
+                        entries.add(new JournalEntry(sequence,new JournalOperation(id,type,payload)));previous=sequence;
+                    }
+                    if(in.read()!=-1||previous!=snapshot.sequence())throw new StorageException("Account checkpoint sequence does not match payload");
+                }
+                if(bytes.available()!=0)throw new StorageException("Account checkpoint contains trailing data");
+                return List.copyOf(entries);
+            }
+        }catch(IOException|IllegalArgumentException exception){throw new StorageException("Cannot decode account checkpoint",exception);}
+    }
     private static void writeUuid(DataOutputStream out,UUID id)throws IOException{out.writeLong(id.getMostSignificantBits());out.writeLong(id.getLeastSignificantBits());}
     private static UUID readUuid(DataInputStream in)throws IOException{return new UUID(in.readLong(),in.readLong());}
     private static void writeId(DataOutputStream out,AccountId id)throws IOException{writeUuid(out,id.value());}

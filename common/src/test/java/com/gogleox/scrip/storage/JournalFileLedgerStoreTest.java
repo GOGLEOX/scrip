@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
@@ -120,6 +121,18 @@ class JournalFileLedgerStoreTest {
             assertEquals(1, state.entries().size());
             assertEquals("two", state.entries().getFirst().operation().type());
             assertEquals(2, reopened.verify().latestSequence());
+        }
+    }
+
+    @Test void checkpointSupportsBoundedStateLargerThanOneJournalRecord() {
+        byte[] state = new byte[2 * 1_024 * 1_024];
+        Arrays.fill(state, (byte) 7);
+        try (var store = JournalFileLedgerStore.open(directory)) {
+            store.commit(operation("one", "a")).toCompletableFuture().join();
+            store.checkpoint(new VersionedSnapshot(1, 1, state)).toCompletableFuture().join();
+        }
+        try (var reopened = JournalFileLedgerStore.open(directory)) {
+            assertArrayEquals(state, reopened.recover().snapshot().orElseThrow().state());
         }
     }
 
