@@ -89,6 +89,11 @@ public final class AccountLedger implements AutoCloseable {
         if (!(store instanceof JournalFileLedgerStore journal)) return CompletableFuture.completedFuture(Optional.empty());
         return journal.verifyLatestBackup();
     }
+    /** Starts the bounded backup scheduler for this server lifecycle; callers close it before the ledger. */
+    public Optional<BackupScheduler> startBackupScheduler(BackupConfiguration configuration) {
+        if (!(store instanceof JournalFileLedgerStore journal)) return Optional.empty();
+        BackupScheduler scheduler=new BackupScheduler(journal,configuration);scheduler.start();return Optional.of(scheduler);
+    }
     public PaymentPolicy paymentPolicy() { synchronized(this){return paymentPolicy;} }
     public long feeReserve() { synchronized(this){return feeReserve;} }
     public RewardConfiguration rewardConfiguration() { synchronized(this){return rewardConfiguration;} }

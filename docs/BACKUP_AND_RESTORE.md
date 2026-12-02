@@ -10,6 +10,10 @@ Each backup is a self-contained directory containing the committed journal, and,
 
 The backup operation is queued behind existing journal writes on the single storage writer. It therefore includes all writes acknowledged before the backup request and none which are acknowledged afterwards. It does not block a Minecraft server tick.
 
+## Schedule and retention
+
+Automatic local backups default to enabled every 24 hours, retaining seven verified backup directories. Server operators may set `scrip.backup.enabled`, `scrip.backup.interval-hours` (1--744), and `scrip.backup.retention-count` (1--365) as JVM properties. Scheduling uses a dedicated daemon thread and queues actual backup work on the storage writer. Retention deletes only directories that independently pass manifest, hash, and recovery verification; unverified directories are left untouched for operator inspection.
+
 ## Offline verification and restore procedure
 
 1. Stop the server and retain the original world directory unchanged.

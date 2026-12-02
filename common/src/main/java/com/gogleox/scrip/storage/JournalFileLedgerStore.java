@@ -118,7 +118,13 @@ public final class JournalFileLedgerStore implements LedgerStore {
      * append or checkpoint from changing source files while their digests are calculated and copied.
      */
     public CompletionStage<BackupReceipt> backup(Path backupRoot) {
+        return backup(backupRoot, BackupConfiguration.DEFAULT_RETENTION_COUNT);
+    }
+
+    /** Creates a verified backup and removes only older, independently verified backup directories. */
+    public CompletionStage<BackupReceipt> backup(Path backupRoot, int retentionCount) {
         Objects.requireNonNull(backupRoot, "backupRoot");
+        if (retentionCount < 1 || retentionCount > 365) throw new IllegalArgumentException("Invalid backup retention count");
         CompletableFuture<BackupReceipt> result = new CompletableFuture<>();
         synchronized (this) {
             if (closed || failed) {
@@ -126,7 +132,7 @@ public final class JournalFileLedgerStore implements LedgerStore {
                 return result;
             }
             try {
-                writer.execute(() -> writeBackup(backupRoot, result));
+                writer.execute(() -> writeBackup(backupRoot, retentionCount, result));
             } catch (RuntimeException exception) {
                 result.completeExceptionally(new StorageException("Journal writer queue is full", exception));
             }
@@ -316,7 +322,7 @@ public final class JournalFileLedgerStore implements LedgerStore {
         }
     }
 
-    private void writeBackup(Path backupRoot, CompletableFuture<BackupReceipt> result) {
+    private void writeBackup(Path backupRoot, int retentionCount, CompletableFuture<BackupReceipt> result) {
         synchronized (this) {
             Path temporary = null;
             try {
@@ -341,6 +347,7 @@ public final class JournalFileLedgerStore implements LedgerStore {
                 verifyBackupOrThrow(temporary);
                 moveReplace(temporary, target);
                 temporary = null;
+                pruneVerifiedBackups(backupRoot, retentionCount);
                 result.complete(new BackupReceipt(target, latest, checkpoint, created));
             } catch (IOException | RuntimeException exception) {
                 result.completeExceptionally(new StorageException("Backup was not acknowledged", exception));
@@ -349,6 +356,18 @@ public final class JournalFileLedgerStore implements LedgerStore {
                     try { deleteTree(temporary); } catch (IOException ignored) { }
                 }
             }
+        }
+    }
+
+    /** Never removes a backup that does not first pass its own manifest and recovery verification. */
+    private static void pruneVerifiedBackups(Path backupRoot, int retentionCount) throws IOException {
+        try (var paths = Files.list(backupRoot)) {
+            List<Path> verified = paths.filter(Files::isDirectory)
+                    .filter(path -> Files.isRegularFile(path.resolve(BACKUP_MANIFEST_NAME)))
+                    .filter(path -> verifyBackup(path).valid())
+                    .sorted(java.util.Comparator.comparing((Path path) -> path.getFileName().toString()).reversed())
+                    .toList();
+            for (int index = retentionCount; index < verified.size(); index++) deleteTree(verified.get(index));
         }
     }
 

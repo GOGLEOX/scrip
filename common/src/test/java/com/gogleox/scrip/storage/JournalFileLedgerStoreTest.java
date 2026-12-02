@@ -80,8 +80,11 @@ class JournalFileLedgerStoreTest {
             store.commit(operation("two", "b")).toCompletableFuture().join();
         }
         Path journal = directory.resolve("ledger.journal");
-        try (FileChannel channel = FileChannel.open(journal, StandardOpenOption.WRITE)) {
-            channel.write(ByteBuffer.wrap(new byte[] {(byte) 0x7F}), Integer.BYTES + 20);
+        try (FileChannel channel = FileChannel.open(journal, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            long position = Integer.BYTES + 20L;
+            ByteBuffer original = ByteBuffer.allocate(1);
+            channel.read(original, position);
+            channel.write(ByteBuffer.wrap(new byte[] {(byte) (original.array()[0] ^ 0x01)}), position);
         }
         assertThrows(StorageException.class, () -> JournalFileLedgerStore.open(directory));
     }
@@ -251,6 +254,22 @@ class JournalFileLedgerStoreTest {
         Files.write(backup.directory().resolve("ledger.journal"), new byte[] {99}, StandardOpenOption.APPEND);
         assertFalse(JournalFileLedgerStore.verifyBackup(backup.directory()).valid());
         assertThrows(StorageException.class, () -> JournalFileLedgerStore.restoreBackup(backup.directory(), directory.resolve("target")));
+    }
+
+    @Test void retentionRemovesOnlyOlderVerifiedBackups() throws Exception {
+        Path backups = directory.resolve("backups");
+        try (var store = JournalFileLedgerStore.open(directory.resolve("live"))) {
+            for (int index = 0; index < 3; index++) {
+                store.commit(operation("entry", Integer.toString(index))).toCompletableFuture().join();
+                store.backup(backups, 2).toCompletableFuture().join();
+                Thread.sleep(2);
+            }
+        }
+        try (var paths = Files.list(backups)) {
+            List<Path> retained = paths.filter(Files::isDirectory).toList();
+            assertEquals(2, retained.size());
+            assertTrue(retained.stream().allMatch(path -> JournalFileLedgerStore.verifyBackup(path).valid()));
+        }
     }
 
     private static JournalOperation operation(String type, String payload) {

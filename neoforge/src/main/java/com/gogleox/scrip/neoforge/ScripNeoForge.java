@@ -5,6 +5,8 @@ import com.gogleox.scrip.account.CurrencyDefinition;
 import com.gogleox.scrip.command.CommandService;
 import com.gogleox.scrip.command.ScripCommandRegistrar;
 import com.gogleox.scrip.ledger.AccountLedger;
+import com.gogleox.scrip.storage.BackupConfiguration;
+import com.gogleox.scrip.storage.BackupScheduler;
 import com.mojang.logging.LogUtils;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -23,6 +25,7 @@ public final class ScripNeoForge {
     static final org.slf4j.Logger LOGGER = LogUtils.getLogger();
     private AccountLedger ledger;
     private CommandService commands;
+    private BackupScheduler backups;
 
     public ScripNeoForge() {
         NeoForge.EVENT_BUS.addListener(this::serverStarting);
@@ -35,6 +38,7 @@ public final class ScripNeoForge {
     private void serverStarting(ServerStartingEvent event) {
         ledger = AccountLedger.open(event.getServer().getWorldPath(LevelResource.ROOT).resolve("scrip"), CurrencyDefinition.defaultCurrency());
         commands = new CommandService(ledger);
+        backups=ledger.startBackupScheduler(backupConfiguration()).orElse(null);
         ScripNeoForgeNetwork.setCommandService(commands);
         commands.setStarterKitCompatible(ModList.get().isLoaded("starterkit") && ModList.get().isLoaded("collective"));
         commands.setFtbQuestsCompatible(ModList.get().isLoaded("ftbquests"));
@@ -45,6 +49,7 @@ public final class ScripNeoForge {
     }
 
     private void serverStopping(ServerStoppingEvent event) {
+        if (backups != null) { backups.close(); backups=null; }
         if (ledger != null) { ledger.close(); ledger = null; commands = null; ScripNeoForgeNetwork.setCommandService(null); }
     }
 
@@ -57,4 +62,5 @@ public final class ScripNeoForge {
     private void registerCommands(RegisterCommandsEvent event) {
         new ScripCommandRegistrar(() -> Optional.ofNullable(commands), ScripNeoForgeNetwork::requestWalletOpen, ScripNeoForgeNetwork::refreshWallet).register(event.getDispatcher(), System.getProperty("scrip.command.aliases", ""));
     }
+    private static BackupConfiguration backupConfiguration() { try { return new BackupConfiguration(Boolean.parseBoolean(System.getProperty("scrip.backup.enabled","true")),Integer.parseInt(System.getProperty("scrip.backup.interval-hours","24")),Integer.parseInt(System.getProperty("scrip.backup.retention-count","7"))); } catch (RuntimeException exception) { return BackupConfiguration.defaults(); } }
 }
