@@ -40,6 +40,12 @@
 - Supported OS/filesystem and filesystem atomic-rename fallback; backup schedule/retention.
 - Explicit nonzero-balance forfeiture/sweep requires separate user authorization and is not in v1.
 
+## P10-M maintenance execution | 2026-12-01
+
+- Cleanup runs only through the serialized ledger writer after a verified backup has completed. It closes at most the persisted maintenance batch and never modifies a balance.
+- A tombstone retains the personal account UUID, known-player record, claims, settlement identifiers, and operation metadata. Verified login or an incoming payment reactivates the account; starter grants remain protected by their permanent claim.
+- Compaction writes a checkpoint, takes a verified backup, and only then rewrites the journal with frames after that checkpoint. It runs outside server ticks and is restricted to the existing administrator command path.
+
 ## ADR-0003 | Product naming (UPDATED 2026-11-13; APPROVED DISPLAY NAME)
 - Official marketing/display name: `$crip` (Scrip), superseding `$hillings`, with `$` substituting for capital S.
 - Recommended accessible text fallback: `Scrip`.
