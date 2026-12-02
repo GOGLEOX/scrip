@@ -27,6 +27,6 @@ Automatic local backups default to enabled every 24 hours, retaining seven verif
 
 Corrupt manifests, absent committed journal files, digest mismatches, malformed journal frames, unsupported future schemas, and mid-journal corruption fail closed. A torn final journal tail remains the only repairable case and is quarantined by the existing journal recovery rule. No failure creates an empty ledger or resets balances, claims, organizations, idempotency records, or settlements.
 
-## Current P10 stop condition
+## P10 checkpoint boundary
 
-Account-ledger recovery now consumes a versioned, GZIP-compressed canonical operation-history checkpoint, so it preserves accounts, organizations, permanent claims, idempotency records, and settlement records through a checkpoint restart. Snapshot payloads have a separate 64 MiB hard bound from individual 1 MiB journal frames and are validated before publication. This representation still grows with the journal, so it is not yet a production-safe replacement for a compact domain-state snapshot. Backup scheduling, backup-retention deletion, and journal segment retirement remain disabled until compact account-state serialization and its migration coverage are proven.
+Account-ledger recovery consumes a versioned, GZIP-compressed canonical operation-history checkpoint, preserving accounts, organizations, permanent claims, idempotency records, and settlement records through restart. Snapshot payloads have a separate 64 MiB hard bound from individual 1 MiB journal frames and are validated before publication. P10 does not retire journal data. The separately gated P10-M packet owns safe compaction and may only do so after its full snapshot, manifest, backup, and recovery checks pass.

@@ -36,7 +36,7 @@
 
 - A backup is a self-contained, SHA-256-manifested copy made by the journal writer after all preceding durable writes. Restore is offline-only into an empty target and verifies the copied data before acknowledging success.
 - A snapshot newer than the server-supported schema and a migration gap are fail-closed conditions. Future migrations must be explicit adjacent immutable transformations; no best-effort or silent defaulting is allowed.
-- Account-ledger checkpoints serialize the canonical durable operation sequence using a versioned GZIP codec and preserve balances, organization funds, claims, idempotency keys, and pending settlements. Checkpoints have a 64 MiB hard bound independent of the 1 MiB journal-frame limit. The representation is not yet a compact domain-state snapshot, so it cannot justify long-term rotation, scheduled backup retention deletion, or journal segment retirement. Those operations remain unavailable rather than risking recovery integrity.
+- Account-ledger checkpoints serialize the canonical durable operation sequence using a versioned GZIP codec and preserve balances, organization funds, claims, idempotency keys, and pending settlements. Checkpoints have a 64 MiB hard bound independent of the 1 MiB journal-frame limit. P10 permits verified backup rotation and retention; journal segment retirement remains independently gated to P10-M rather than inferred from backup success.
 - Supported OS/filesystem and filesystem atomic-rename fallback; backup schedule/retention.
 - Explicit nonzero-balance forfeiture/sweep requires separate user authorization and is not in v1.
 
