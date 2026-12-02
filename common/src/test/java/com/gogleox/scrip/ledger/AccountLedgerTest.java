@@ -64,4 +64,14 @@ class AccountLedgerTest {
             assertTrue(l.findPersonal(BOB).isPresent());
         }
     }
+    @Test void compactionRetainsCheckpointedLedgerStateAcrossRestart() {
+        try(AccountLedger ledger=AccountLedger.open(directory,CurrencyDefinition.defaultCurrency())) {
+            AccountId alice=ledger.registerPlayer(ALICE,"Alice").toCompletableFuture().join().id();
+            ledger.adjust(new AdjustmentRequest(UUID.randomUUID(),alice,40,"seed")).toCompletableFuture().join();
+            assertTrue(ledger.compactJournal().toCompletableFuture().join() >= 1);
+        }
+        try(AccountLedger ledger=AccountLedger.open(directory,CurrencyDefinition.defaultCurrency())) {
+            assertEquals(40,ledger.findPersonal(ALICE).orElseThrow().balance().units());
+        }
+    }
 }

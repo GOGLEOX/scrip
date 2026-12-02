@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MaintenanceLedgerTest {
     @TempDir Path directory;
-    private static final UUID OLD=UUID.fromString("00000000-0000-0000-0000-000000000021"), POSITIVE=UUID.fromString("00000000-0000-0000-0000-000000000022"), FROZEN=UUID.fromString("00000000-0000-0000-0000-000000000023"), OWNER=UUID.fromString("00000000-0000-0000-0000-000000000024");
+    private static final UUID OLD=UUID.fromString("00000000-0000-0000-0000-000000000021"), POSITIVE=UUID.fromString("00000000-0000-0000-0000-000000000022"), FROZEN=UUID.fromString("00000000-0000-0000-0000-000000000023"), OWNER=UUID.fromString("00000000-0000-0000-0000-000000000024"), SENDER=UUID.fromString("00000000-0000-0000-0000-000000000025");
     private static final Instant CREATED=Instant.parse("2020-01-01T00:00:00Z"), CHECKED=Instant.parse("2021-01-01T00:00:00Z");
 
     @Test void persistsConfigurationAndPreviewDoesNotMutateState() {
@@ -57,6 +57,20 @@ class MaintenanceLedgerTest {
             long sequence=ledger.journalMaintenancePreview().latestSequence(); JournalMaintenancePreview preview=ledger.journalMaintenancePreview();
             assertEquals(sequence,preview.latestSequence()); assertEquals(sequence,ledger.journalMaintenancePreview().latestSequence());
         }
+    }
+
+    @Test void cleanupClosesOnlyRecheckedEligibleAccountsAndPreservesClaims() {
+        try(AccountLedger ledger=open(CREATED)) { register(ledger,OLD,"Old");ledger.recordPermanentClaim("starter_grant:"+OLD).toCompletableFuture().join(); }
+        try(AccountLedger ledger=open(CHECKED)) {
+            CleanupRunResult result=ledger.runMaintenance(java.util.Set.of()).toCompletableFuture().join();
+            assertEquals(1,result.closedAccounts());assertEquals(AccountLifecycle.TOMBSTONED,ledger.findPersonal(OLD).orElseThrow().lifecycle());assertTrue(ledger.hasPermanentClaim("starter_grant:"+OLD));
+        }
+        try(AccountLedger ledger=open(CHECKED)) { assertEquals(AccountLifecycle.TOMBSTONED,ledger.findPersonal(OLD).orElseThrow().lifecycle());assertTrue(ledger.hasPermanentClaim("starter_grant:"+OLD)); }
+    }
+
+    @Test void incomingOfflinePaymentReactivatesClosedKnownAccount() {
+        try(AccountLedger ledger=open(CREATED)){register(ledger,OLD,"Old");register(ledger,SENDER,"Sender");ledger.adjust(new AdjustmentRequest(UUID.randomUUID(),ledger.findPersonal(SENDER).orElseThrow().id(),5,"seed")).toCompletableFuture().join();}
+        try(AccountLedger ledger=open(CHECKED)){ledger.runMaintenance(java.util.Set.of()).toCompletableFuture().join();AccountId sender=ledger.findPersonal(SENDER).orElseThrow().id(),old=ledger.findPersonal(OLD).orElseThrow().id();assertEquals(TransferOutcome.Status.SUCCESS,ledger.transfer(new TransferRequest(UUID.randomUUID(),sender,old,1)).toCompletableFuture().join().status());assertEquals(AccountLifecycle.ACTIVE,ledger.findPersonal(OLD).orElseThrow().lifecycle());}
     }
 
     private AccountLedger open(Instant instant) { return new AccountLedger(JournalFileLedgerStore.open(directory),CurrencyDefinition.defaultCurrency(),Clock.fixed(instant,ZoneOffset.UTC)); }

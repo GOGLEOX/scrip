@@ -139,6 +139,19 @@ public final class JournalFileLedgerStore implements LedgerStore {
         }
         return result;
     }
+    /** Retires only frames already represented by a verified checkpoint; caller must create a backup first. */
+    public CompletionStage<Long> compact(long checkpointSequence) {
+        CompletableFuture<Long> result=new CompletableFuture<>();
+        synchronized(this){try{writer.execute(()->{synchronized(this){try{
+            VersionedSnapshot snapshot=readCommittedSnapshot().orElseThrow(()->new StorageException("No verified checkpoint"));
+            if(snapshot.sequence()!=checkpointSequence)throw new StorageException("Checkpoint changed before compaction");
+            Replay replay=readJournal(false);List<JournalEntry> retained=replay.entries().stream().filter(entry->entry.sequence()>checkpointSequence).toList();
+            Path temporary=Files.createTempFile(directory,"journal-compact-",".tmp");try{for(JournalEntry entry:retained)writeFileAppend(temporary,frame(entry.sequence(),entry.operation()));moveReplace(temporary,journal);}finally{Files.deleteIfExists(temporary);}result.complete((long)(replay.entries().size()-retained.size()));
+        }catch(IOException|RuntimeException exception){result.completeExceptionally(new StorageException("Journal compaction was not acknowledged",exception));}}});}catch(RuntimeException exception){result.completeExceptionally(new StorageException("Journal writer queue is full",exception));}}
+        return result;
+    }
+
+    private static void writeFileAppend(Path file,byte[] bytes)throws IOException { try(FileChannel channel=FileChannel.open(file,StandardOpenOption.WRITE,StandardOpenOption.APPEND)){writeFully(channel,ByteBuffer.wrap(bytes));channel.force(true);} }
 
     /** Validates a backup without modifying it. Invalid manifests and hashes fail closed. */
     public static BackupVerification verifyBackup(Path backupDirectory) {

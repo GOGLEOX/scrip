@@ -1,6 +1,6 @@
 # $crip | Maintenance, Stale-Account Cleanup and Journal Compaction
 
-**Design status:** P03-M implements durable configuration, bounded read-only eligibility preview, journal inspection, and administrator command scaffolding. Cleanup, scheduling, account closure, compaction, backups, and journal retirement remain unimplemented and gated to P10-M.
+**Implementation status:** P10-M provides durable bounded cleanup, off-tick scheduling, verified-backup gating, retained tombstones and claims, and checkpointed compaction. Cleanup execution is available only through server administration; it never changes a balance.
 **Backend:** Versioned per-world in-memory canonical ledger, append-only forced durable journal and atomic snapshots. SQLite is not a v1 dependency. This document is normative for the cleanup feature design.
 
 ## Scope and two separate operations
@@ -102,4 +102,4 @@ P03-M persists `enabled`, `inactivityDays`, `intervalHours`, and maximum preview
 
 The preview is bounded to its configured batch and reports scanned, unscanned, eligible, and every exclusion reason. It never writes a ledger operation, changes a balance, closes an account, modifies history, or modifies journal records. The current ledger can actively exclude online, recently active, positive-balance, frozen, tombstoned, and organization-linked accounts. `PROTECTED`, `PENDING_SETTLEMENT`, and `FINANCIAL_HOLD` remain explicit zero-count categories until their future server-side producers are implemented; P03-M does not infer those states.
 
-`cleanup run` and `journal compact run` return `NOT_IMPLEMENTED` until P10-M. `journal compact preview` and `journal verify` are read-only calls to the existing verification boundary.
+`cleanup run` and `journal compact run` are administrator-only, asynchronous server operations. Both report completion on the server thread; neither performs disk work on a game tick. `journal compact preview` and `journal verify` remain read-only calls to the verification boundary.

@@ -108,14 +108,14 @@ public final class ScripCommandRegistrar {
                         .then(Commands.literal("enabled").then(Commands.argument("enabled", BoolArgumentType.bool()).executes(this::setCleanupEnabled)))
                         .then(Commands.literal("inactivity-days").then(Commands.argument("days", IntegerArgumentType.integer(1)).executes(this::setCleanupDays)))
                         .then(Commands.literal("interval-hours").then(Commands.argument("hours", IntegerArgumentType.integer(1)).executes(this::setCleanupInterval))))
-                .then(Commands.literal("run").executes(this::notImplemented));
+                .then(Commands.literal("run").executes(this::cleanupRun));
     }
 
     private com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> journalMaintenance() {
         return Commands.literal("journal")
                 .then(Commands.literal("compact")
                         .then(Commands.literal("preview").executes(this::journalPreview))
-                        .then(Commands.literal("run").executes(this::notImplemented)))
+                        .then(Commands.literal("run").executes(this::journalCompactRun)))
                 .then(Commands.literal("verify").executes(this::journalVerify));
     }
     private com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> backupMaintenance() {
@@ -141,6 +141,13 @@ public final class ScripCommandRegistrar {
         Optional<CommandService> service=commands.get(); if(service.isEmpty()) return failure(context,"Scrip is not ready.");
         MaintenanceConfiguration configuration=service.get().maintenanceConfiguration();
         return success(context,"Cleanup: enabled="+configuration.enabled()+", inactivity-days="+configuration.inactivityDays()+", interval-hours="+configuration.intervalHours()+", batch="+configuration.maximumBatch()+".");
+    }
+    private int cleanupRun(CommandContext<CommandSourceStack> context) {
+        Optional<CommandService> service=commands.get();if(service.isEmpty())return failure(context,"Scrip is not ready.");
+        CommandSourceStack source=context.getSource();service.get().runMaintenance(onlinePlayers(context)).whenComplete((result,error)->source.getServer().execute(()->{
+            if(error!=null) failure(source,"Cleanup failed; no account closure was acknowledged.");
+            else success(source,"Cleanup completed: scanned="+result.scannedAccounts()+", closed="+result.closedAccounts()+", skipped="+result.skippedAccounts()+".");
+        }));return success(context,"Cleanup queued.");
     }
     private int cleanupPreview(CommandContext<CommandSourceStack> context,int days) {
         Optional<CommandService> service=commands.get(); if(service.isEmpty()) return failure(context,"Scrip is not ready.");
@@ -180,6 +187,7 @@ public final class ScripCommandRegistrar {
         try { JournalMaintenancePreview preview=service.get().journalMaintenancePreview(); return success(context,"Journal verified: sequence="+preview.latestSequence()+", replay-entries="+preview.replayEntryCount()+", checkpoint="+preview.hasCheckpoint()+"."); }
         catch(RuntimeException exception) { return failure(context,"Journal verification failed."); }
     }
+    private int journalCompactRun(CommandContext<CommandSourceStack> context) { Optional<CommandService> service=commands.get();if(service.isEmpty())return failure(context,"Scrip is not ready.");CommandSourceStack source=context.getSource();service.get().compactJournal().whenComplete((retired,error)->source.getServer().execute(()->{if(error!=null)failure(source,"Journal compaction failed; no retirement was acknowledged.");else success(source,"Journal compacted: retired="+retired+" checkpointed records.");}));return success(context,"Journal compaction queued."); }
     private int backupCreate(CommandContext<CommandSourceStack> context) {
         Optional<CommandService> service=commands.get(); if(service.isEmpty()) return failure(context,"Scrip is not ready.");
         CommandSourceStack source=context.getSource();

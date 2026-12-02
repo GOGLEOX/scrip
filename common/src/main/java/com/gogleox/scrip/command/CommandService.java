@@ -80,6 +80,8 @@ public final class CommandService {
     public MaintenanceConfiguration maintenanceConfiguration() { return ledger.maintenanceConfiguration(); }
     public MaintenanceConfiguration updateMaintenanceConfiguration(UUID operationId, MaintenanceConfiguration configuration) { return ledger.updateMaintenanceConfiguration(operationId,configuration).toCompletableFuture().join(); }
     public MaintenancePreview previewMaintenance(int inactivityDays, Collection<UUID> onlinePlayers) { return ledger.previewMaintenance(inactivityDays,onlinePlayers); }
+    public java.util.concurrent.CompletionStage<com.gogleox.scrip.maintenance.CleanupRunResult> runMaintenance(Collection<UUID> onlinePlayers) { return ledger.runMaintenance(onlinePlayers); }
+    public java.util.concurrent.CompletionStage<Long> compactJournal() { return ledger.compactJournal(); }
     public JournalMaintenancePreview journalMaintenancePreview() { return ledger.journalMaintenancePreview(); }
     public java.util.concurrent.CompletionStage<com.gogleox.scrip.storage.BackupReceipt> backup() { return ledger.backup(); }
     public java.util.concurrent.CompletionStage<java.util.Optional<com.gogleox.scrip.storage.BackupVerification>> verifyLatestBackup() { return ledger.verifyLatestBackup(); }

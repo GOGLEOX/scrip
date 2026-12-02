@@ -7,6 +7,7 @@ import com.gogleox.scrip.command.ScripCommandRegistrar;
 import com.gogleox.scrip.ledger.AccountLedger;
 import com.gogleox.scrip.storage.BackupConfiguration;
 import com.gogleox.scrip.storage.BackupScheduler;
+import com.gogleox.scrip.maintenance.CleanupScheduler;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
@@ -26,6 +27,7 @@ public final class ScripForge {
     private AccountLedger ledger;
     private CommandService commands;
     private BackupScheduler backups;
+    private CleanupScheduler cleanup;
 
     public ScripForge() {
         ScripForgeNetwork.initialize();
@@ -40,6 +42,7 @@ public final class ScripForge {
         ledger = AccountLedger.open(event.getServer().getWorldPath(LevelResource.ROOT).resolve("scrip"), CurrencyDefinition.defaultCurrency());
         commands = new CommandService(ledger);
         backups=ledger.startBackupScheduler(backupConfiguration()).orElse(null);
+        cleanup=ledger.startMaintenanceScheduler(()->event.getServer().getPlayerList().getPlayers().stream().map(ServerPlayer::getUUID).toList());
         ScripForgeNetwork.setCommandService(commands);
         commands.setStarterKitCompatible(ModList.get().isLoaded("starterkit") && ModList.get().isLoaded("collective"));
     }
@@ -49,6 +52,7 @@ public final class ScripForge {
     }
 
     private void serverStopping(ServerStoppingEvent event) {
+        if (cleanup != null) { cleanup.close(); cleanup=null; }
         if (backups != null) { backups.close(); backups=null; }
         if (ledger != null) { ledger.close(); ledger = null; commands = null; ScripForgeNetwork.setCommandService(null); }
     }

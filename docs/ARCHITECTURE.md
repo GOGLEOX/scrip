@@ -56,7 +56,7 @@ Ownership transfer deliberately performs no mutation and reports a policy-unreso
 
 ## Implemented in P03-M
 
-Maintenance controls are server-only children of `/scrip admin`. `cleanup preview [days]`, `cleanup status`, and the three `cleanup set` controls operate on one durable world-local maintenance configuration. `journal compact preview` and `journal verify` call the existing non-mutating ledger verification boundary. Both execution commands are deliberately reserved and return `NOT_IMPLEMENTED`.
+Maintenance controls are server-only children of `/scrip admin`. `cleanup preview [days]`, `cleanup status`, the three `cleanup set` controls, and `cleanup run` operate on one durable world-local maintenance configuration. `cleanup run` queues backup-gated tombstones on the ledger writer. `journal compact run` first creates a verified checkpoint and backup, then retires only checkpointed frames. Loader schedulers are coarse daemon services and never run storage work on a game tick.
 
 Preview work is bounded by the persisted maximum batch (default 100), reports scanned and unscanned counts, and classifies every scanned personal account as eligible or excluded. It uses persisted account timestamps, server-observed online identities, balance, lifecycle, and organization membership; it never changes accounts, balances, history, claims, journal records, or snapshots. Settlement, hold, and protection exclusions remain visible zero-count categories until their server-side state producers exist.
 
