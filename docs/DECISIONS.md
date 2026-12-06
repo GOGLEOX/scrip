@@ -46,6 +46,13 @@
 - A tombstone retains the personal account UUID, known-player record, claims, settlement identifiers, and operation metadata. Verified login or an incoming payment reactivates the account; starter grants remain protected by their permanent claim.
 - Compaction writes a checkpoint, takes a verified backup, and only then rewrites the journal with frames after that checkpoint. It runs outside server ticks and is restricted to the existing administrator command path.
 
+## P10-R1 payment requests | 2026-12-05
+
+- A payment request is a durable invitation, never a debit, hold, reservation, or authority for automatic collection. Only a verified payer may settle or decline it; only its verified requester may cancel it.
+- Request settlement must reuse the P05 server-generated preview and final confirmation path. A confirmation nonce is checked against the request payer before it is removed from the request binding.
+- P10-R1 supports personal payees only. Pending requests exclude both participants from stale-account cleanup. Stable request identifiers are idempotent only for an identical immutable request payload; conflicting reuse is rejected.
+- Requester blocks are a payer-owned durable privacy preference. Preference-management commands and client notifications are intentionally deferred rather than broadening the required command surface.
+
 ## ADR-0003 | Product naming (UPDATED 2026-11-13; APPROVED DISPLAY NAME)
 - Official marketing/display name: `$crip` (Scrip), superseding `$hillings`, with `$` substituting for capital S.
 - Recommended accessible text fallback: `Scrip`.

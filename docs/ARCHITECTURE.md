@@ -128,6 +128,12 @@ Server branding uses bounded JVM configuration values: `scrip.wallet.name` and a
 
 `JournalFileLedgerStore` can create a point-in-time local backup from its serialized writer, after all previously acknowledged writes and before any later write. Each backup carries a bounded manifest with per-file SHA-256 digests and is verified before offline restore into an empty directory. The validation path reopens and verifies the copied journal, so a missing journal, digest mismatch, malformed frame, or corrupt data fails closed.
 
+## P10-R1 payment requests
+
+P10-R1 also persists payer-owned requester blocks. Stable request IDs are idempotent only for an identical requester, payer, payee, amount, and memo; conflicting reuse fails. Before a request confirmation nonce is consumed, the service verifies that the actor is the request's payer. The checkpoint's canonical durable-operation history includes request creation, status changes, and privacy records, so checkpoint compaction does not discard them.
+
+Payment requests are immutable ledger records with durable create and transition operations. They are invitations only; the payer’s authenticated request action creates the normal server-generated payment preview, and the existing payment service alone can commit the transfer. Pending request identifiers protect both participants from stale-account cleanup.
+
 Snapshot migration contracts are deterministic adjacent-schema transformations and reject a snapshot newer than the running server. Account-ledger checkpoints replay the same durable operation sequence used for normal recovery, including accounts, organizations, claims, idempotency records, and settlement state. A versioned GZIP checkpoint codec and a separate 64 MiB snapshot bound prevent an individual journal-frame limit from constraining verified checkpoints. P10 supplies non-blocking administrator backup create/status/verify commands, scheduled backups, and verified backup retention. It deliberately does not retire journal data: that destructive transition is independently gated to P10-M.
 
 ## Approved future architecture (not implemented)

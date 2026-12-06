@@ -8,6 +8,7 @@ import com.gogleox.scrip.ledger.AccountLedger;
 import com.gogleox.scrip.storage.BackupConfiguration;
 import com.gogleox.scrip.storage.BackupScheduler;
 import com.gogleox.scrip.maintenance.CleanupScheduler;
+import com.gogleox.scrip.request.PaymentRequestScheduler;
 import com.mojang.logging.LogUtils;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -28,6 +29,7 @@ public final class ScripNeoForge {
     private CommandService commands;
     private BackupScheduler backups;
     private CleanupScheduler cleanup;
+    private PaymentRequestScheduler requestExpiry;
 
     public ScripNeoForge() {
         NeoForge.EVENT_BUS.addListener(this::serverStarting);
@@ -42,6 +44,7 @@ public final class ScripNeoForge {
         commands = new CommandService(ledger);
         backups=ledger.startBackupScheduler(backupConfiguration()).orElse(null);
         cleanup=ledger.startMaintenanceScheduler(()->event.getServer().getPlayerList().getPlayers().stream().map(ServerPlayer::getUUID).toList());
+        requestExpiry=new PaymentRequestScheduler(ledger);requestExpiry.start();
         ScripNeoForgeNetwork.setCommandService(commands);
         commands.setStarterKitCompatible(ModList.get().isLoaded("starterkit") && ModList.get().isLoaded("collective"));
         commands.setFtbQuestsCompatible(ModList.get().isLoaded("ftbquests"));
@@ -52,6 +55,7 @@ public final class ScripNeoForge {
     }
 
     private void serverStopping(ServerStoppingEvent event) {
+        if (requestExpiry != null) { requestExpiry.close(); requestExpiry=null; }
         if (cleanup != null) { cleanup.close(); cleanup=null; }
         if (backups != null) { backups.close(); backups=null; }
         if (ledger != null) { ledger.close(); ledger = null; commands = null; ScripNeoForgeNetwork.setCommandService(null); }

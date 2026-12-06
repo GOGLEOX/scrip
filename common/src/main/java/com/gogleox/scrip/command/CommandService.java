@@ -17,6 +17,7 @@ import com.gogleox.scrip.maintenance.JournalMaintenancePreview;
 import com.gogleox.scrip.maintenance.MaintenanceConfiguration;
 import com.gogleox.scrip.maintenance.MaintenancePreview;
 import com.gogleox.scrip.api.*;
+import com.gogleox.scrip.request.*;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -29,10 +30,21 @@ public final class CommandService {
     private final RewardService rewards;
     private final TrustedRewardSourceRegistry trustedRewardSources;
     private final DefaultEconomyService economy;
+    private final PaymentRequestService requests;
     private volatile boolean starterKitCompatible;
     private volatile boolean ftbQuestsCompatible;
 
-    public CommandService(AccountLedger ledger) { this.ledger = ledger; this.payments=new PaymentService(ledger); this.rewards=new RewardService(ledger); this.trustedRewardSources=new TrustedRewardSourceRegistry();this.trustedRewardSources.register(new TrustedRewardSource("command",100_000,true));this.trustedRewardSources.register(new TrustedRewardSource("ftb-quests",100_000,true));this.economy=new DefaultEconomyService(ledger,trustedRewardSources,ignored->false); }
+    public CommandService(AccountLedger ledger) { this.ledger = ledger; this.payments=new PaymentService(ledger);this.requests=new PaymentRequestService(ledger); this.rewards=new RewardService(ledger); this.trustedRewardSources=new TrustedRewardSourceRegistry();this.trustedRewardSources.register(new TrustedRewardSource("command",100_000,true));this.trustedRewardSources.register(new TrustedRewardSource("ftb-quests",100_000,true));this.economy=new DefaultEconomyService(ledger,trustedRewardSources,ignored->false); }
+    public PaymentRequestResult createRequest(UUID requester,UUID payer,long amount,String memo){return requests.create(requester,payer,amount,memo);}
+    public PaymentRequestResult createRequest(UUID requestId,UUID requester,UUID payer,long amount,String memo){return requests.create(requestId,requester,payer,amount,memo);}
+    public PaymentRequestResult payRequest(UUID payer,UUID id){return requests.pay(payer,id);}
+    public Optional<UUID> requestConfirmationNonce(UUID payer,UUID id){return requests.confirmationNonce(payer,id);}
+    public PaymentRequestResult confirmRequest(UUID payer,UUID nonce){return requests.confirm(payer,nonce);}
+    public PaymentRequestResult cancelRequest(UUID requester,UUID id){return ledger.transitionPaymentRequest(UUID.randomUUID(),requester,id,PaymentRequestStatus.CANCELLED).toCompletableFuture().join();}
+    public PaymentRequestResult declineRequest(UUID payer,UUID id){return ledger.transitionPaymentRequest(UUID.randomUUID(),payer,id,PaymentRequestStatus.DECLINED).toCompletableFuture().join();}
+    public boolean blockRequester(UUID payer,UUID requester,boolean blocked){return requests.setBlocked(payer,requester,blocked);}
+    public List<PaymentRequest> requestInbox(UUID payer){return ledger.paymentRequests(payer,true);}
+    public List<PaymentRequest> requestOutbox(UUID requester){return ledger.paymentRequests(requester,false);}
     public void playerJoined(UUID playerId) { rewards.starterGrant(playerId, StarterGrantMode.FIRST_JOIN); }
     /** Loader adapters set this from their own optional-mod discovery; the common module has no Serilum dependency. */
     public void setStarterKitCompatible(boolean compatible) { starterKitCompatible=compatible; }
@@ -75,7 +87,7 @@ public final class CommandService {
     public List<AdministrativeAuditRecord> audit(UUID targetId) { return balanceByVerifiedPlayer(targetId).map(account -> ledger.administrativeAudit(account.id())).orElse(List.of()); }
     public PaymentResult previewPersonalPayment(UUID actorId,UUID recipientId,long amount) { return balance(actorId).flatMap(source -> balanceByVerifiedPlayer(recipientId).map(destination -> payments.preview(actorId,source.id(),destination.id(),amount))).orElseGet(()->PaymentResult.of(PaymentResult.Status.UNKNOWN_ACCOUNT,null)); }
     public PaymentResult executePreview(UUID actorId,com.gogleox.scrip.payment.PaymentPreview preview) { return payments.executeWithoutConfirmation(actorId,preview); }
-    public PaymentResult confirmPayment(UUID actorId,UUID nonce) { return payments.confirm(actorId,nonce); }
+    public PaymentResult confirmPayment(UUID actorId,UUID nonce) { PaymentRequestResult request=requests.confirm(actorId,nonce);if(request.status()==PaymentRequestResult.Status.PAID)return PaymentResult.of(PaymentResult.Status.EXECUTED,null);return payments.confirm(actorId,nonce); }
     public PaymentResult cancelPaymentPreview(UUID actorId, UUID nonce) { return payments.cancel(actorId, nonce); }
     public MaintenanceConfiguration maintenanceConfiguration() { return ledger.maintenanceConfiguration(); }
     public MaintenanceConfiguration updateMaintenanceConfiguration(UUID operationId, MaintenanceConfiguration configuration) { return ledger.updateMaintenanceConfiguration(operationId,configuration).toCompletableFuture().join(); }
