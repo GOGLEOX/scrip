@@ -207,6 +207,7 @@ public final class AccountLedger implements AutoCloseable {
     public Optional<AccountSnapshot> findPersonal(UUID playerId) { synchronized(this){return Optional.ofNullable(personal.get(playerId)).map(accounts::get).map(this::snapshot);} }
     public Optional<AccountSnapshot> findAccount(AccountId id) { synchronized(this){return Optional.ofNullable(accounts.get(id)).map(this::snapshot);} }
     public Optional<KnownPlayer> findKnownPlayer(String name) { synchronized(this){UUID id=names.get(key(name));return Optional.ofNullable(id).map(players::get);} }
+    public Optional<KnownPlayer> findKnownPlayer(UUID id) { synchronized(this){return Optional.ofNullable(players.get(id));} }
     /** Returns a server-owned display label for a known personal or organization account. */
     public Optional<String> accountDisplayName(AccountId id) { synchronized(this){
         State state=accounts.get(id);if(state==null)return Optional.empty();

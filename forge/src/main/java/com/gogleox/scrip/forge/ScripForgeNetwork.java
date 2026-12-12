@@ -6,6 +6,7 @@ import com.gogleox.scrip.network.*;
 import java.io.IOException;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.network.CustomPayloadEvent;
@@ -36,12 +37,14 @@ final class ScripForgeNetwork {
     private static void receiveHello(Hello hello,CustomPayloadEvent.Context context) { if(context.getSender()!=null&&SESSIONS.negotiate(context.getSender().getUUID(),hello.version,hello.capabilities,System.currentTimeMillis()).isEmpty())ScripForge.LOGGER.info("Scrip optional wallet protocol negotiated (Forge)");context.setPacketHandled(true); }
     private static void receiveRequest(RequestPacket packet,CustomPayloadEvent.Context context) {
         ServerPlayer sender=context.getSender(); CommandService current=commands;
-        if(sender!=null&&current!=null) try { WalletRequest request=WalletWireCodec.decodeRequest(packet.bytes); new WalletProtocolService(SESSIONS,current).handle(sender.getUUID(),request,packet.bytes.length,System.currentTimeMillis()).thenAccept(response->CHANNEL.send(new ResponsePacket(WalletWireCodec.encodeResponse(withBranding(response))),PacketDistributor.PLAYER.with(sender))); }
+        if(sender!=null&&current!=null) try { WalletRequest request=WalletWireCodec.decodeRequest(packet.bytes); new WalletProtocolService(SESSIONS,current).handle(sender.getUUID(),request,packet.bytes.length,System.currentTimeMillis()).thenAccept(response->{notifyRequestRecipient(sender,request,response);CHANNEL.send(new ResponsePacket(WalletWireCodec.encodeResponse(withBranding(response))),PacketDistributor.PLAYER.with(sender));}); }
         catch(IOException|IllegalArgumentException e){CHANNEL.send(new ResponsePacket(WalletWireCodec.encodeResponse(WalletResponse.error(-1,WalletProtocol.Error.MALFORMED))),PacketDistributor.PLAYER.with(sender));}
         context.setPacketHandled(true);
     }
     private static void receiveResponse(ResponsePacket packet,CustomPayloadEvent.Context context) { try { WalletResponse response=WalletWireCodec.decodeResponse(packet.bytes); DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->ScripForgeClientResponseSink.accept(response)); ScripForge.LOGGER.info("Scrip wallet response received (Forge): {}",response.type()); } catch(IOException ignored) { } context.setPacketHandled(true); }
     private static WalletResponse withBranding(WalletResponse response) { return response.type()==WalletProtocol.Response.WALLET_SNAPSHOT && response.detail().isEmpty() ? new WalletResponse(response.requestId(),response.type(),response.account(),response.preview(),response.history(),response.accessibleAccounts(),response.error(),java.util.Optional.of(WalletBranding.serverConfigured().wireValue())) : response; }
+    /** Chat is the vanilla-client fallback; no optional payload is sent to an unnegotiated recipient. */
+    private static void notifyRequestRecipient(ServerPlayer requester,WalletRequest request,WalletResponse response){if(request.type()!=WalletProtocol.Request.CREATE_PAYMENT_REQUEST||!"CREATED".equals(response.detail().orElse(""))||request.recipientName().isEmpty())return;ServerPlayer payer=requester.getServer().getPlayerList().getPlayerByName(request.recipientName().get());if(payer!=null)payer.sendSystemMessage(Component.literal("New payment request from "+requester.getGameProfile().getName()+". Use /scrip request inbox."));}
     private record Hello(int version,int capabilities){static void encode(Hello h,FriendlyByteBuf b){b.writeVarInt(h.version);b.writeVarInt(h.capabilities);}static Hello decode(FriendlyByteBuf b){if(b.readableBytes()>8)throw new IllegalArgumentException("oversized hello");return new Hello(b.readVarInt(),b.readVarInt());}}
     private record RequestPacket(byte[] bytes){static void encode(RequestPacket p,FriendlyByteBuf b){b.writeByteArray(p.bytes);}static RequestPacket decode(FriendlyByteBuf b){return new RequestPacket(b.readByteArray(WalletProtocol.MAX_PACKET_BYTES));}}
     private record ResponsePacket(byte[] bytes){static void encode(ResponsePacket p,FriendlyByteBuf b){b.writeByteArray(p.bytes);}static ResponsePacket decode(FriendlyByteBuf b){return new ResponsePacket(b.readByteArray(WalletProtocol.MAX_PACKET_BYTES));}}

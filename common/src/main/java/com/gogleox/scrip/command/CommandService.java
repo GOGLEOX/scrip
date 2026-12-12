@@ -38,13 +38,16 @@ public final class CommandService {
     public PaymentRequestResult createRequest(UUID requester,UUID payer,long amount,String memo){return requests.create(requester,payer,amount,memo);}
     public PaymentRequestResult createRequest(UUID requestId,UUID requester,UUID payer,long amount,String memo){return requests.create(requestId,requester,payer,amount,memo);}
     public PaymentRequestResult payRequest(UUID payer,UUID id){return requests.pay(payer,id);}
+    public PaymentRequestResult payRequest(UUID payer,com.gogleox.scrip.account.AccountId source,UUID id){return requests.pay(payer,source,id);}
     public Optional<UUID> requestConfirmationNonce(UUID payer,UUID id){return requests.confirmationNonce(payer,id);}
+    public Optional<com.gogleox.scrip.payment.PaymentPreview> requestConfirmationPreview(UUID payer,UUID id){return requests.confirmationPreview(payer,id);}
     public PaymentRequestResult confirmRequest(UUID payer,UUID nonce){return requests.confirm(payer,nonce);}
     public PaymentRequestResult cancelRequest(UUID requester,UUID id){return ledger.transitionPaymentRequest(UUID.randomUUID(),requester,id,PaymentRequestStatus.CANCELLED).toCompletableFuture().join();}
     public PaymentRequestResult declineRequest(UUID payer,UUID id){return ledger.transitionPaymentRequest(UUID.randomUUID(),payer,id,PaymentRequestStatus.DECLINED).toCompletableFuture().join();}
     public boolean blockRequester(UUID payer,UUID requester,boolean blocked){return requests.setBlocked(payer,requester,blocked);}
     public List<PaymentRequest> requestInbox(UUID payer){return ledger.paymentRequests(payer,true);}
     public List<PaymentRequest> requestOutbox(UUID requester){return ledger.paymentRequests(requester,false);}
+    public Optional<String> verifiedPlayerName(UUID player){return ledger.findKnownPlayer(player).map(com.gogleox.scrip.account.KnownPlayer::lastKnownName);}
     public void playerJoined(UUID playerId) { rewards.starterGrant(playerId, StarterGrantMode.FIRST_JOIN); }
     /** Loader adapters set this from their own optional-mod discovery; the common module has no Serilum dependency. */
     public void setStarterKitCompatible(boolean compatible) { starterKitCompatible=compatible; }

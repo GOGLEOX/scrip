@@ -49,4 +49,34 @@ class WalletProtocolServiceTest {
             assertTrue(service.handle(ALICE,historyRequest,1,1).toCompletableFuture().join().history().getFirst().description().contains("to Bob"));
         }
     }
+    @Test void requestActionsRemainServerAuthorizedAndDoNotDebitUntilPaid() {
+        try (AccountLedger ledger=AccountLedger.open(directory,CurrencyDefinition.defaultCurrency())) {
+            AccountId alice=ledger.registerPlayer(ALICE,"Alice").toCompletableFuture().join().id();
+            AccountId bob=ledger.registerPlayer(BOB,"Bob").toCompletableFuture().join().id();
+            ledger.adjust(new AdjustmentRequest(UUID.randomUUID(),alice,500,"seed")).toCompletableFuture().join();
+            ProtocolSessionRegistry sessions=new ProtocolSessionRegistry(); WalletProtocolService service=new WalletProtocolService(sessions,new CommandService(ledger));
+            assertTrue(sessions.negotiate(ALICE,WalletProtocol.VERSION,0,1).isEmpty()); assertTrue(sessions.negotiate(BOB,WalletProtocol.VERSION,0,1).isEmpty());
+            WalletResponse created=service.handle(BOB,WalletRequest.createRequest(1,"Alice",100,"tea"),1,1).toCompletableFuture().join();
+            assertEquals("CREATED",created.detail().orElseThrow()); assertEquals(500,ledger.findAccount(alice).orElseThrow().balance().units());
+            WalletResponse inbox=service.handle(ALICE,WalletRequest.requestPage(2,true),1,1).toCompletableFuture().join();
+            WalletPaymentRequest request=inbox.paymentRequests().getFirst(); assertEquals("Bob",request.counterpartyName()); assertEquals(100,request.amount());
+            WalletResponse paid=service.handle(ALICE,WalletRequest.requestAction(3,WalletProtocol.Request.PAY_PAYMENT_REQUEST,Optional.of(alice),request.id()),1,1).toCompletableFuture().join();
+            assertEquals(WalletProtocol.Response.TRANSACTION_COMMITTED,paid.type()); assertEquals(400,ledger.findAccount(alice).orElseThrow().balance().units()); assertEquals(100,ledger.findAccount(bob).orElseThrow().balance().units());
+        }
+    }
+    @Test void largeWalletRequestRequiresTheExistingServerConfirmation() {
+        try (AccountLedger ledger=AccountLedger.open(directory,CurrencyDefinition.defaultCurrency())) {
+            AccountId alice=ledger.registerPlayer(ALICE,"Alice").toCompletableFuture().join().id();
+            ledger.registerPlayer(BOB,"Bob").toCompletableFuture().join();
+            ledger.adjust(new AdjustmentRequest(UUID.randomUUID(),alice,2_000,"seed")).toCompletableFuture().join();
+            ProtocolSessionRegistry sessions=new ProtocolSessionRegistry(); WalletProtocolService service=new WalletProtocolService(sessions,new CommandService(ledger));
+            assertTrue(sessions.negotiate(ALICE,WalletProtocol.VERSION,0,1).isEmpty());assertTrue(sessions.negotiate(BOB,WalletProtocol.VERSION,0,1).isEmpty());
+            assertEquals("CREATED",service.handle(BOB,WalletRequest.createRequest(1,"Alice",2_000,"large"),1,1).toCompletableFuture().join().detail().orElseThrow());
+            UUID id=service.handle(ALICE,WalletRequest.requestPage(2,true),1,1).toCompletableFuture().join().paymentRequests().getFirst().id();
+            WalletResponse review=service.handle(ALICE,WalletRequest.requestAction(3,WalletProtocol.Request.PAY_PAYMENT_REQUEST,Optional.of(alice),id),1,1).toCompletableFuture().join();
+            assertEquals(WalletProtocol.Response.PREVIEW_RESULT,review.type()); UUID nonce=review.preview().orElseThrow().nonce(); assertEquals(2_000,ledger.findAccount(alice).orElseThrow().balance().units());
+            WalletRequest confirm=new WalletRequest(4,WalletProtocol.Request.CONFIRM_TRANSFER,Optional.empty(),Optional.empty(),0,Optional.of(nonce),0);
+            assertEquals("EXECUTED",service.handle(ALICE,confirm,1,1).toCompletableFuture().join().detail().orElseThrow());
+        }
+    }
 }

@@ -53,6 +53,12 @@
 - P10-R1 supports personal payees only. Pending requests exclude both participants from stale-account cleanup. Stable request identifiers are idempotent only for an identical immutable request payload; conflicting reuse is rejected.
 - Requester blocks are a payer-owned durable privacy preference. Preference-management commands and client notifications are intentionally deferred rather than broadening the required command surface.
 
+## P10-R2 wallet Requests tab | 2026-12-11
+
+- Protocol version 4 carries bounded request views only after optional-client negotiation. The server derives the actor from the connection and resolves every displayed counterparty from known server identities.
+- Review-payment is deliberately distinct from request selection and final confirmation. It uses the P05 preview boundary, including fee calculation and source-account authorization, so it cannot silently debit a payer.
+- Online recipients receive a vanilla chat notification after a durable request creation. The server never sends an optional-client payload to an unnegotiated recipient.
+
 ## ADR-0003 | Product naming (UPDATED 2026-11-13; APPROVED DISPLAY NAME)
 - Official marketing/display name: `$crip` (Scrip), superseding `$hillings`, with `$` substituting for capital S.
 - Recommended accessible text fallback: `Scrip`.

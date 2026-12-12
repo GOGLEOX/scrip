@@ -6,6 +6,7 @@ import com.gogleox.scrip.account.TransactionRecord;
 import com.gogleox.scrip.network.WalletProtocol;
 import com.gogleox.scrip.network.WalletRequest;
 import com.gogleox.scrip.network.WalletResponse;
+import com.gogleox.scrip.network.WalletPaymentRequest;
 import com.gogleox.scrip.network.WalletBranding;
 import com.gogleox.scrip.organization.AccountAccess;
 import java.util.List;
@@ -33,6 +34,7 @@ public final class WalletClient {
     private static volatile Optional<AccountSnapshot> selected = Optional.empty();
     private static volatile List<AccountAccess> accounts = List.of();
     private static volatile List<TransactionRecord> history = List.of();
+    private static volatile List<WalletPaymentRequest> paymentRequests = List.of();
     private static volatile Optional<com.gogleox.scrip.payment.PaymentPreview> preview = Optional.empty();
     private static volatile String status = "";
     private static volatile boolean hudEnabled;
@@ -57,12 +59,14 @@ public final class WalletClient {
         response.preview().ifPresent(value -> preview=Optional.of(value));
         if (!response.accessibleAccounts().isEmpty()) accounts=response.accessibleAccounts();
         if (!response.history().isEmpty()) history=response.history();
+        if(response.type()==WalletProtocol.Response.REQUEST_PAGE) { paymentRequests=response.paymentRequests(); if(Minecraft.getInstance().screen instanceof WalletScreen screen) screen.refreshSelectedRequest(); }
         WalletBranding.fromWireValue(response.detail().orElse("")).ifPresent(branding->{walletName=branding.displayName();walletIcon=branding.iconTexture().flatMap(WalletClient::resource);});
         status=response.error().map(value -> "Server rejected request: "+value.name().toLowerCase().replace('_',' ')).orElseGet(() -> feedback(response));
         if(response.type()==WalletProtocol.Response.TRANSACTION_COMMITTED) preview=Optional.empty();
         if(response.type()==WalletProtocol.Response.ERROR_CODE) preview=Optional.empty();
         if("OPEN_WALLET".equals(response.detail().orElse(""))) open();
         if(response.type()==WalletProtocol.Response.TRANSACTION_COMMITTED && "EXECUTED".equals(response.detail().orElse("")) && !muted && Minecraft.getInstance().player!=null) Minecraft.getInstance().player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP,0.55F,1.1F);
+        if(response.type()==WalletProtocol.Response.TRANSACTION_COMMITTED && "EXECUTED".equals(response.detail().orElse(""))) send(WalletRequest.requestPage(nextId(),true));
     }
     private static String feedback(WalletResponse response) {
         String detail=response.detail().orElse("");
@@ -126,20 +130,31 @@ public final class WalletClient {
         private int dragPointerY;
         private int resizeAnchorLeft;
         private int resizeAnchorTop;
-        private int walletWidth=360;
+        private int walletWidth=440;
         private int walletHeight=214;
+        private boolean requestsIncoming=true;
+        private boolean requestForm;
+        private int requestOffset;
+        private Optional<WalletPaymentRequest> selectedRequest=Optional.empty();
+        private Optional<com.gogleox.scrip.account.AccountId> requestSource=Optional.empty();
+        private EditBox requestPayer;
+        private EditBox requestAmount;
+        private EditBox requestMemo;
         WalletScreen(){super(Component.literal("$crip Wallet"));}
         @Override protected void init(){
             int left=left(), top=top();
             int x=tabStart(left);
-            for(Tab value:Tab.values()){Tab current=value;addRenderableWidget(Button.builder(Component.literal(value.label),button->{tab=current;rebuild();}).bounds(x,top+28,64,20).build());x+=68;}
+            for(Tab value:Tab.values()){Tab current=value;addRenderableWidget(Button.builder(Component.literal(value.label),button->{tab=current;if(current==Tab.REQUESTS)refreshRequests();rebuild();}).bounds(x,top+28,64,20).build());x+=68;}
             rebuild();
         }
         private void rebuild(){
             String recipientValue=recipient==null?"":recipient.getValue();
             String amountValue=amount==null?"":amount.getValue();
+            String requestPayerValue=requestPayer==null?"":requestPayer.getValue();
+            String requestAmountValue=requestAmount==null?"":requestAmount.getValue();
+            String requestMemoValue=requestMemo==null?"":requestMemo.getValue();
             displayedConfirmation=preview.isPresent()&&preview.get().confirmationRequired();
-            clearWidgets(); int left=left(),top=top(),x=tabStart(left), action=actionY(); for(Tab value:Tab.values()){Tab current=value;addRenderableWidget(Button.builder(Component.literal(value.label),button->{tab=current;rebuild();}).bounds(x,top+28,64,20).build());x+=68;}addRenderableWidget(Button.builder(Component.literal("X"),button->onClose()).tooltip(Tooltip.create(Component.literal("Close wallet (B)."))).bounds(left+walletWidth()-26,top+4,14,16).build());
+            clearWidgets(); int left=left(),top=top(),x=tabStart(left), action=actionY(); for(Tab value:Tab.values()){Tab current=value;addRenderableWidget(Button.builder(Component.literal(value.label),button->{tab=current;if(current==Tab.REQUESTS)refreshRequests();rebuild();}).bounds(x,top+28,64,20).build());x+=68;}addRenderableWidget(Button.builder(Component.literal("X"),button->onClose()).tooltip(Tooltip.create(Component.literal("Close wallet (B)."))).bounds(left+walletWidth()-26,top+4,14,16).build());
             if(tab==Tab.PAY){
                 if(ultraCompact()){
                     recipient=new EditBox(font,left+12,top+52,156,18,Component.literal("Recipient player name"));recipient.setHint(Component.literal("Recipient"));recipient.setValue(recipientValue);
@@ -160,13 +175,39 @@ public final class WalletClient {
                 addRenderableWidget(Button.builder(Component.literal(theme==Theme.DARK?"Light":"Dark"),button->{theme=theme==Theme.DARK?Theme.LIGHT:Theme.DARK;rebuild();}).tooltip(Tooltip.create(Component.literal("Switches between dark and light wallet themes."))).bounds(left+270,action,66,20).build());
             }
             if(tab==Tab.ORGANIZATIONS){int y=top+76;for(AccountAccess access:accounts.stream().filter(value->value.organizationId().isPresent()).limit(4).toList()){AccountAccess row=access;addRenderableWidget(Button.builder(Component.literal("Use "+row.organizationRole().map(Enum::name).orElse("MEMBER")+" account"),button->send(new WalletRequest(nextId(),WalletProtocol.Request.SELECT_ACCOUNT,Optional.of(row.accountId()),Optional.empty(),0,Optional.empty(),0))).bounds(left+18,y,188,20).build());y+=24;}}
+            if(tab==Tab.REQUESTS){
+                addRenderableWidget(Button.builder(Component.literal(requestsIncoming?"Incoming":"Outgoing"),button->{requestsIncoming=!requestsIncoming;requestForm=false;selectedRequest=Optional.empty();refreshRequests();rebuild();}).bounds(left+18,top+58,72,20).build());
+                addRenderableWidget(Button.builder(Component.literal(requestForm?"List":"New"),button->{requestForm=!requestForm;selectedRequest=Optional.empty();rebuild();}).bounds(left+96,top+58,52,20).build());
+                addRenderableWidget(Button.builder(Component.literal("Refresh"),button->refreshRequests()).tooltip(Tooltip.create(Component.literal("Refresh payment requests."))).bounds(left+walletWidth()-84,top+58,66,20).build());
+                if(requestForm){
+                    requestPayer=new EditBox(font,left+18,top+84,walletWidth()-36,18,Component.literal("Payer player name"));requestPayer.setHint(Component.literal("Payer player name"));requestPayer.setValue(requestPayerValue);addRenderableWidget(requestPayer);
+                    requestAmount=new EditBox(font,left+18,top+106,walletWidth()-36,18,Component.literal("Amount"));requestAmount.setHint(Component.literal("Whole Coins"));requestAmount.setValue(requestAmountValue);addRenderableWidget(requestAmount);
+                    requestMemo=new EditBox(font,left+18,top+128,walletWidth()-36,18,Component.literal("Memo"));requestMemo.setHint(Component.literal("Optional memo (120 characters)"));requestMemo.setValue(requestMemoValue);addRenderableWidget(requestMemo);
+                    addRenderableWidget(Button.builder(Component.literal("Send request"),button->submitRequest()).bounds(left+18,action,100,20).build());
+                }else if(selectedRequest.isPresent()){
+                    WalletPaymentRequest request=selectedRequest.get();
+                    if(request.incoming()&&request.status()==com.gogleox.scrip.request.PaymentRequestStatus.PENDING){
+                        if(requestSource.isEmpty())requestSource=selected.map(AccountSnapshot::id);
+                        addRenderableWidget(Button.builder(Component.literal("Source"),button->cycleRequestSource()).tooltip(Tooltip.create(Component.literal("Choose an authorized source account."))).bounds(left+18,action,62,20).build());
+                        addRenderableWidget(Button.builder(Component.literal(preview.isPresent()&&preview.get().confirmationRequired()?"Confirm payment":"Review payment"),button->{if(preview.isPresent()&&preview.get().confirmationRequired())confirm();else reviewRequest();}).bounds(left+86,action,112,20).build());
+                        addRenderableWidget(Button.builder(Component.literal("Decline"),button->declineRequest()).bounds(left+204,action,72,20).build());
+                    }else if(!request.incoming()&&request.status()==com.gogleox.scrip.request.PaymentRequestStatus.PENDING)addRenderableWidget(Button.builder(Component.literal("Cancel request"),button->cancelRequest()).bounds(left+18,action,96,20).build());
+                }else {int rowY=top+84;for(WalletPaymentRequest request:paymentRequests.stream().filter(value->value.incoming()==requestsIncoming).skip(requestOffset).limit(5).toList()){WalletPaymentRequest row=request;addRenderableWidget(Button.builder(Component.literal(trimToWidth(row.status()+" "+coinText(row.amount())+" "+row.counterpartyName(),walletWidth()-48)),button->{selectedRequest=Optional.of(row);preview=Optional.empty();rebuild();}).bounds(left+18,rowY,walletWidth()-36,18).build());rowY+=20;}}
+            }
         }
         private void preview(){if(submitting)return;String name=recipient.getValue().trim();long units;try{units=Long.parseLong(amount.getValue().trim());}catch(NumberFormatException ignored){status="Enter a positive whole Coin amount";return;}if(!name.matches("[A-Za-z0-9_]{1,16}")){status="Enter a valid player name";return;}if(units<=0||selected.isEmpty()){status="Select a source account and enter a positive amount";return;}submitting=true;status=WAITING_FOR_SERVER;send(WalletRequest.previewByName(nextId(),selected.get().id(),name,units));}
         private void refreshHistory(){if(selected.isEmpty())return;historyOffset=0;send(new WalletRequest(nextId(),WalletProtocol.Request.REQUEST_HISTORY,selected.map(AccountSnapshot::id),Optional.empty(),0,Optional.empty(),100));}
+        private void refreshRequests(){requestOffset=0;send(WalletRequest.requestPage(nextId(),requestsIncoming));}
+        private void refreshSelectedRequest(){selectedRequest=selectedRequest.flatMap(current->paymentRequests.stream().filter(value->value.id().equals(current.id())).findFirst());if(selectedRequest.isEmpty())requestSource=Optional.empty();rebuild();}
+        private void submitRequest(){if(submitting)return;String name=requestPayer.getValue().trim(),memo=requestMemo.getValue().trim();long units;try{units=Long.parseLong(requestAmount.getValue().trim());}catch(NumberFormatException ignored){status="Enter a positive whole Coin amount";return;}if(!name.matches("[A-Za-z0-9_]{1,16}")||units<=0){status="Enter a verified payer and positive amount";return;}submitting=true;status=WAITING_FOR_SERVER;send(WalletRequest.createRequest(nextId(),name,units,memo));}
+        private void reviewRequest(){if(submitting||selectedRequest.isEmpty()||requestSource.isEmpty()){status="Choose an authorized source account";return;}submitting=true;status=WAITING_FOR_SERVER;send(WalletRequest.requestAction(nextId(),WalletProtocol.Request.PAY_PAYMENT_REQUEST,requestSource,selectedRequest.get().id()));}
+        private void declineRequest(){if(selectedRequest.isEmpty())return;send(WalletRequest.requestAction(nextId(),WalletProtocol.Request.DECLINE_PAYMENT_REQUEST,Optional.empty(),selectedRequest.get().id()));}
+        private void cancelRequest(){if(selectedRequest.isEmpty())return;send(WalletRequest.requestAction(nextId(),WalletProtocol.Request.CANCEL_PAYMENT_REQUEST,Optional.empty(),selectedRequest.get().id()));}
+        private void cycleRequestSource(){if(accounts.isEmpty())return;int index=requestSource.flatMap(source->{for(int i=0;i<accounts.size();i++)if(accounts.get(i).accountId().equals(source))return Optional.of(i);return Optional.empty();}).orElse(-1);requestSource=Optional.of(accounts.get((index+1)%accounts.size()).accountId());}
         private void confirm(){if(preview.isEmpty()||submitting)return;submitting=true;status=WAITING_FOR_SERVER;send(new WalletRequest(nextId(),WalletProtocol.Request.CONFIRM_TRANSFER,Optional.empty(),Optional.empty(),0,Optional.of(preview.get().nonce()),0));}
         private void copyPlayerName(){if(Minecraft.getInstance().player==null){status="No player name is available yet";return;}Minecraft.getInstance().keyboardHandler.setClipboard(Minecraft.getInstance().player.getGameProfile().getName());status="Player name copied";}
         @Override public void tick(){super.tick();if(submitting && !WAITING_FOR_SERVER.equals(status))submitting=false;boolean confirmation=preview.isPresent()&&preview.get().confirmationRequired();if(tab==Tab.PAY&&confirmation!=displayedConfirmation)rebuild();}
-        @Override public boolean mouseScrolled(double mouseX,double mouseY,double horizontalAmount,double verticalAmount){if(tab!=Tab.HISTORY||verticalAmount==0)return super.mouseScrolled(mouseX,mouseY,horizontalAmount,verticalAmount);int previous=historyOffset;int maximum=Math.max(0,history.size()-visibleHistoryRows());historyOffset=Math.max(0,Math.min(maximum,historyOffset-(int)Math.signum(verticalAmount)*3));return historyOffset!=previous||super.mouseScrolled(mouseX,mouseY,horizontalAmount,verticalAmount);}
+        @Override public boolean mouseScrolled(double mouseX,double mouseY,double horizontalAmount,double verticalAmount){if(verticalAmount==0)return super.mouseScrolled(mouseX,mouseY,horizontalAmount,verticalAmount);if(tab==Tab.HISTORY){int previous=historyOffset;int maximum=Math.max(0,history.size()-visibleHistoryRows());historyOffset=Math.max(0,Math.min(maximum,historyOffset-(int)Math.signum(verticalAmount)*3));return historyOffset!=previous||super.mouseScrolled(mouseX,mouseY,horizontalAmount,verticalAmount);}if(tab==Tab.REQUESTS&&!requestForm&&selectedRequest.isEmpty()){int previous=requestOffset;int maximum=Math.max(0,paymentRequests.size()-5);requestOffset=Math.max(0,Math.min(maximum,requestOffset-(int)Math.signum(verticalAmount)));return previous!=requestOffset;}return super.mouseScrolled(mouseX,mouseY,horizontalAmount,verticalAmount);}
         @Override public boolean mouseClicked(double mouseX,double mouseY,int button){
             int left=left(),top=top();
             if(button==0&&mouseX>=left+walletWidth()-14&&mouseY>=top+panelHeight()-14){resizing=true;resizeAnchorLeft=left;resizeAnchorTop=top;return true;}
@@ -174,20 +215,20 @@ public final class WalletClient {
             return super.mouseClicked(mouseX,mouseY,button);
         }
         @Override public boolean mouseDragged(double mouseX,double mouseY,int button,double dragX,double dragY){
-            if(resizing&&button==0){walletWidth=Math.max(348,Math.min(width-12,(int)mouseX-resizeAnchorLeft+1));walletHeight=Math.max(214,Math.min(height-12,(int)mouseY-resizeAnchorTop+1));offsetX=resizeAnchorLeft-(width-walletWidth())/2;offsetY=resizeAnchorTop-(height-panelHeight())/2;rebuild();return true;}
+            if(resizing&&button==0){walletWidth=Math.max(420,Math.min(width-12,(int)mouseX-resizeAnchorLeft+1));walletHeight=Math.max(214,Math.min(height-12,(int)mouseY-resizeAnchorTop+1));offsetX=resizeAnchorLeft-(width-walletWidth())/2;offsetY=resizeAnchorTop-(height-panelHeight())/2;rebuild();return true;}
             if(dragging&&button==0){offsetX=(int)mouseX-dragPointerX-(width-walletWidth())/2;offsetY=(int)mouseY-dragPointerY-(height-panelHeight())/2;rebuild();return true;}
             return super.mouseDragged(mouseX,mouseY,button,dragX,dragY);
         }
         @Override public boolean mouseReleased(double mouseX,double mouseY,int button){if(button==0&&(dragging||resizing)){dragging=false;resizing=false;return true;}return super.mouseReleased(mouseX,mouseY,button);}
-        @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float partial){int left=left(),top=top(),bottom=top+panelHeight();drawInventoryFrame(graphics,left,top,left+walletWidth(),bottom);int titleX=left+12;if(walletIcon.isPresent()){graphics.blit(walletIcon.get(),titleX,top+6,0,0,16,16,16,16);titleX+=20;}graphics.drawString(font,trimToWidth(walletName+" / WALLET",left+walletWidth()-100-titleX),titleX,top+8,primaryText(),false);graphics.drawString(font,"VERIFIED",left+walletWidth()-86,top+8,labelText(),false);graphics.fill(left+10,top+52,left+walletWidth()-10,top+54,theme==Theme.DARK?0xFF555555:0xFF777777);int y=top+58;switch(tab){case OVERVIEW->overview(graphics,left,y);case PAY->pay(graphics,left,y);case HISTORY->history(graphics,left,y);case ORGANIZATIONS->organizations(graphics,left,y);case LEADERBOARD->leaderboard(graphics,left,y);}if(tab!=Tab.HISTORY&&!status.isBlank())graphics.drawString(font,shortStatus(),left+12,bottom-16,labelText(),false);for(Renderable renderable:renderables)renderable.render(graphics,mouseX,mouseY,partial);if(theme==Theme.DARK)drawDarkButtons(graphics);drawSelectedTab(graphics,left,top);drawResizeGrip(graphics,left+walletWidth(),bottom);}
-        private int walletWidth(){return Math.min(Math.max(348,walletWidth),Math.max(1,width-12));}
+        @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float partial){int left=left(),top=top(),bottom=top+panelHeight();drawInventoryFrame(graphics,left,top,left+walletWidth(),bottom);int titleX=left+12;if(walletIcon.isPresent()){graphics.blit(walletIcon.get(),titleX,top+6,0,0,16,16,16,16);titleX+=20;}graphics.drawString(font,trimToWidth(walletName+" / WALLET",left+walletWidth()-100-titleX),titleX,top+8,primaryText(),false);graphics.drawString(font,"VERIFIED",left+walletWidth()-86,top+8,labelText(),false);graphics.fill(left+10,top+52,left+walletWidth()-10,top+54,theme==Theme.DARK?0xFF555555:0xFF777777);int y=top+58;switch(tab){case OVERVIEW->overview(graphics,left,y);case PAY->pay(graphics,left,y);case HISTORY->history(graphics,left,y);case ORGANIZATIONS->organizations(graphics,left,y);case LEADERBOARD->leaderboard(graphics,left,y);case REQUESTS->requests(graphics,left,y);}if(tab!=Tab.HISTORY&&!status.isBlank())graphics.drawString(font,shortStatus(),left+12,bottom-16,labelText(),false);for(Renderable renderable:renderables)renderable.render(graphics,mouseX,mouseY,partial);if(theme==Theme.DARK)drawDarkButtons(graphics);drawSelectedTab(graphics,left,top);drawResizeGrip(graphics,left+walletWidth(),bottom);}
+        private int walletWidth(){return Math.min(Math.max(420,walletWidth),Math.max(1,width-12));}
         private int panelHeight(){return Math.min(Math.max(214,walletHeight),Math.max(1,height-12));}
         private int left(){return Math.max(0,Math.min(width-walletWidth(),(width-walletWidth())/2+offsetX));}
         private int top(){return Math.max(6,Math.min(height-panelHeight()-6,(height-panelHeight())/2+offsetY));}
         private boolean compact(){return panelHeight()<214;}
         private boolean ultraCompact(){return height<176;}
         private int actionY(){return top()+panelHeight()-42;}
-        private int tabStart(int left){return left+(walletWidth()-336)/2;}
+        private int tabStart(int left){return left+(walletWidth()-404)/2;}
         private String shortStatus(){int max=336;String value=status;while(font.width(value)>max&&value.length()>3)value=value.substring(0,value.length()-4)+"...";return value;}
         private void drawInventoryFrame(GuiGraphics graphics,int left,int top,int right,int bottom){graphics.fill(left-2,top-2,right+2,bottom+2,0xFF000000);graphics.fill(left,top,right,bottom,panelColor());graphics.fill(left,top,right,top+2,theme==Theme.DARK?0xFF555555:0xFFFFFFFF);graphics.fill(left,top,left+2,bottom,theme==Theme.DARK?0xFF555555:0xFFFFFFFF);graphics.fill(left,bottom-2,right,bottom,theme==Theme.DARK?0xFF111111:0xFF555555);graphics.fill(right-2,top,right,bottom,theme==Theme.DARK?0xFF111111:0xFF555555);}
         private int panelColor(){return theme==Theme.DARK?BLACK:0xFFC6C6C6;}
@@ -229,11 +270,12 @@ public final class WalletClient {
         private void pay(GuiGraphics g,int left,int y){if(ultraCompact())return;g.drawString(font,"Use a verified player name.",left+18,y,secondaryText(),false);if(preview.isPresent()){var value=preview.get();int previewY=top()+(compact()?110:132);g.fill(left+14,previewY-4,left+346,previewY+28,theme==Theme.DARK?0xFF1A1A1A:0xFF8B8B8B);g.drawString(font,"Amount "+value.amount()+" Fee "+value.fee()+" Total "+value.totalDebit(),left+18,previewY,primaryText(),false);g.drawString(font,value.confirmationRequired()?"Confirm before payment.":"Server validates payment.",left+18,previewY+14,secondaryText(),false);}}
         private int visibleHistoryRows(){return Math.max(1,(panelHeight()-96)/16);}
         private void history(GuiGraphics g,int left,int y){int row=y;int rows=visibleHistoryRows();int maximum=Math.max(0,history.size()-rows);historyOffset=Math.min(historyOffset,maximum);for(TransactionRecord record:history.stream().skip(historyOffset).limit(rows).toList()){String line=record.direction()+" "+coinText(record.amount())+" "+record.description();g.drawString(font,trimToWidth(line,320),left+18,row,primaryText(),false);row+=16;}if(history.isEmpty())g.drawString(font,"No records loaded.",left+18,row,secondaryText(),false);else if(maximum>0)g.drawString(font,(historyOffset+1)+"-"+Math.min(history.size(),historyOffset+rows)+" / "+history.size(),left+18,top()+panelHeight()-16,labelText(),false);}
+        private void requests(GuiGraphics g,int left,int y){if(requestForm){g.drawString(font,"Request payment from a verified player.",left+18,y,secondaryText(),false);return;}if(selectedRequest.isPresent()){WalletPaymentRequest request=selectedRequest.get();g.drawString(font,request.incoming()?"From "+request.counterpartyName():"To "+request.counterpartyName(),left+18,y,primaryText(),false);g.drawString(font,coinText(request.amount())+"  "+request.status(),left+18,y+16,labelText(),false);if(!request.memo().isBlank())g.drawString(font,trimToWidth(request.memo(),walletWidth()-36),left+18,y+32,secondaryText(),false);g.drawString(font,"Created "+java.time.Instant.ofEpochMilli(request.createdAtMillis()).toString().substring(0,10)+" | Expires "+java.time.Instant.ofEpochMilli(request.expiresAtMillis()).toString().substring(0,10),left+18,y+48,secondaryText(),false);if(request.incoming()&&request.status()==com.gogleox.scrip.request.PaymentRequestStatus.PENDING)g.drawString(font,"Source: "+requestSource.flatMap(source->accounts.stream().filter(access->access.accountId().equals(source)).findFirst()).map(access->access.type().name()).orElse("choose account"),left+18,y+64,secondaryText(),false);return;}if(paymentRequests.isEmpty())g.drawString(font,"No "+(requestsIncoming?"incoming":"outgoing")+" requests.",left+18,y,secondaryText(),false);else g.drawString(font,"Select a request to view details.",left+18,y,secondaryText(),false);}
         private String trimToWidth(String value,int maximum){while(font.width(value)>maximum&&value.length()>3)value=value.substring(0,value.length()-4)+"...";return value;}
         private void organizations(GuiGraphics g,int left,int y){if(accounts.stream().noneMatch(value->value.organizationId().isPresent()))g.drawString(font,"No organization accounts are currently authorized.",left+18,y,secondaryText(),false);else g.drawString(font,"Your current server role controls every action.",left+18,y,secondaryText(),false);}
         private void leaderboard(GuiGraphics g,int left,int y){g.drawString(font,"No public rankings are available.",left+18,y,secondaryText(),false);g.drawString(font,"Private accounts stay private.",left+18,y+18,secondaryText(),false);}
         @Override public boolean keyPressed(int key,int scan,int modifiers){if(key==GLFW.GLFW_KEY_ESCAPE||(key==GLFW.GLFW_KEY_B&&(recipient==null||(!recipient.isFocused()&&!amount.isFocused())))){onClose();return true;}return super.keyPressed(key,scan,modifiers);}
-        private enum Tab { OVERVIEW("Overview"),PAY("Pay"),HISTORY("History"),ORGANIZATIONS("Orgs"),LEADERBOARD("Ranks");final String label;Tab(String label){this.label=label;} }
+        private enum Tab { OVERVIEW("Overview"),PAY("Pay"),HISTORY("History"),ORGANIZATIONS("Orgs"),LEADERBOARD("Ranks"),REQUESTS("Requests");final String label;Tab(String label){this.label=label;} }
     }
     private static final class HudSettingsScreen extends Screen {
         private final Screen parent;
