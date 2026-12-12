@@ -59,6 +59,12 @@
 - Review-payment is deliberately distinct from request selection and final confirmation. It uses the P05 preview boundary, including fee calculation and source-account authorization, so it cannot silently debit a payer.
 - Online recipients receive a vanilla chat notification after a durable request creation. The server never sends an optional-client payload to an unnegotiated recipient.
 
+## P10-T1 trade escrow safety gate | 2026-12-11
+
+- Trade escrow is blocked. The current ledger force boundary and Minecraft inventory/player-NBT persistence do not share an atomic commit or supported force-and-receipt protocol.
+- Neither ledger-first nor inventory-first ordering can prove item conservation across a forced process stop. Marker NBT, best-effort saves, and recovery scans do not establish which persistence domain reached durable storage first, particularly for third-party inventory ownership.
+- No production trade state machine, item serialization, inventory mutation, command, client payload, or GUI may be added until a loader-parity executable custody proof demonstrates no item duplication or loss at every stated crash boundary.
+
 ## ADR-0003 | Product naming (UPDATED 2026-11-13; APPROVED DISPLAY NAME)
 - Official marketing/display name: `$crip` (Scrip), superseding `$hillings`, with `$` substituting for capital S.
 - Recommended accessible text fallback: `Scrip`.
